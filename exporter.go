@@ -7,6 +7,28 @@ import (
 	"strings"
 )
 
+// normalizeMP3Name validates a user-provided MP3 file name and guarantees an
+// .mp3 extension.
+func normalizeMP3Name(raw string) (string, error) {
+	name := strings.TrimSpace(raw)
+	if name == "" {
+		return "", errors.New("file name cannot be empty")
+	}
+	if strings.ContainsAny(name, `/\`) {
+		return "", errors.New("file name must not contain path separators")
+	}
+	if name == "." || name == ".." {
+		return "", errors.New("invalid file name")
+	}
+	if !strings.HasSuffix(strings.ToLower(name), ".mp3") {
+		name += ".mp3"
+	}
+	if name == ".mp3" {
+		return "", errors.New("invalid file name")
+	}
+	return name, nil
+}
+
 // BuildFfmpegArgs constructs an ffmpeg invocation that concatenates all input
 // audio files in order and encodes the result as a single MP3 file.
 func BuildFfmpegArgs(files []string, outPath string) ([]string, error) {

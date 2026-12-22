@@ -12,13 +12,24 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
+type promptMode int
+
+const (
+	promptNone promptMode = iota
+	promptExport
+	promptQuitSave
+	promptConfirmDiscard
+)
+
 type playbackDoneMsg struct {
 	err error
 }
 
 type exportDoneMsg struct {
-	path string
-	err  error
+	path   string
+	err    error
+	quit   bool
+	prompt promptMode
 }
 
 // Model is the Bubble Tea model for the vclips TUI.
@@ -44,16 +55,17 @@ type Model struct {
 	exporting bool
 	status    string
 
+	promptMode    promptMode
+	fileNameInput []rune
+	discardReturn promptMode
+
 	width  int
 	height int
 }
 
-// NewModel creates the model, ensures the data directory exists, and loads
-// persisted state.
+// NewModel creates the model, ensures the temporary data directory exists, and
+// loads any in-memory persisted state.
 func NewModel(cfg Config) (*Model, error) {
-	if cfg.DataDir == "" {
-		cfg.DataDir = "."
-	}
 	if cfg.PwRecord == "" {
 		cfg.PwRecord = "pw-record"
 	}
@@ -64,18 +76,44 @@ func NewModel(cfg Config) (*Model, error) {
 		cfg.Ffmpeg = "ffmpeg"
 	}
 
-	absDir, err := filepath.Abs(cfg.DataDir)
-	if err != nil {
-		return nil, fmt.Errorf("resolve data dir: %w", err)
+	if cfg.OutputDir == "" {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return nil, fmt.Errorf("resolve working directory: %w", err)
+		}
+		cfg.OutputDir = cwd
+	} else {
+		absOut, err := filepath.Abs(cfg.OutputDir)
+		if err != nil {
+			return nil, fmt.Errorf("resolve output dir: %w", err)
+		}
+		cfg.OutputDir = absOut
 	}
-	cfg.DataDir = absDir
 
-	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
-		return nil, fmt.Errorf("create data dir: %w", err)
+	createdTempDir := false
+	if cfg.DataDir == "" {
+		dir, err := newTempDataDir()
+		if err != nil {
+			return nil, err
+		}
+		cfg.DataDir = dir
+		createdTempDir = true
+	} else {
+		absDir, err := filepath.Abs(cfg.DataDir)
+		if err != nil {
+			return nil, fmt.Errorf("resolve data dir: %w", err)
+		}
+		cfg.DataDir = absDir
+		if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
+			return nil, fmt.Errorf("create data dir: %w", err)
+		}
 	}
 
 	state, err := loadState(cfg.DataDir)
 	if err != nil {
+		if createdTempDir {
+			_ = os.RemoveAll(cfg.DataDir)
+		}
 		return nil, err
 	}
 
@@ -117,8 +155,17 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.exporting = false
 		if msg.err != nil {
 			m.status = "Export failed: " + msg.err.Error()
-		} else {
-			m.status = "Exported to " + msg.path
+			if msg.prompt != promptNone {
+				m.promptMode = msg.prompt
+			}
+			return m, nil
+		}
+		m.status = "Exported to " + msg.path
+		m.fileNameInput = nil
+		if msg.quit {
+			m.promptMode = promptNone
+			m.cleanupDataDir()
+			return m, tea.Quit
 		}
 		return m, nil
 
@@ -129,6 +176,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.exporting {
+		return m, nil
+	}
+	if m.promptMode != promptNone {
+		return m.handlePromptKey(msg)
+	}
 	if m.renaming {
 		return m.handleRenameKey(msg)
 	}
@@ -139,7 +192,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m.stopRecording()
 		case "q", "ctrl+c":
 			m.stopRecording()
-			return m, tea.Quit
+			return m.startQuitPrompt()
 		case "?":
 			m.showHelp = !m.showHelp
 		}
@@ -151,14 +204,15 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "?", "esc":
 			m.showHelp = false
 		case "q", "ctrl+c":
-			return m, tea.Quit
+			m.showHelp = false
+			return m.startQuitPrompt()
 		}
 		return m, nil
 	}
 
 	switch msg.String() {
 	case "q", "ctrl+c":
-		return m, tea.Quit
+		return m.startQuitPrompt()
 	case "?":
 		m.showHelp = true
 		return m, nil
@@ -191,9 +245,128 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.startRename()
 		return m, nil
 	case "x":
-		return m.startExport()
+		return m.startExportPrompt()
 	}
 	return m, nil
+}
+
+func (m *Model) startQuitPrompt() (tea.Model, tea.Cmd) {
+	m.showHelp = false
+	m.renaming = false
+	m.renameInput = nil
+	m.promptMode = promptQuitSave
+	m.fileNameInput = nil
+	m.discardReturn = promptNone
+	m.status = ""
+	return m, nil
+}
+
+func (m *Model) startExportPrompt() (tea.Model, tea.Cmd) {
+	if len(m.clips) == 0 {
+		m.status = "No clips to export"
+		return m, nil
+	}
+	m.showHelp = false
+	m.promptMode = promptExport
+	m.fileNameInput = nil
+	m.discardReturn = promptNone
+	m.status = ""
+	return m, nil
+}
+
+func (m *Model) handlePromptKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch m.promptMode {
+	case promptConfirmDiscard:
+		switch msg.String() {
+		case "y", "Y":
+			m.promptMode = promptNone
+			m.cleanupDataDir()
+			return m, tea.Quit
+		case "n", "N", "esc", "ctrl+c":
+			next := m.discardReturn
+			if next == promptNone {
+				next = promptQuitSave
+			}
+			m.promptMode = next
+			m.discardReturn = promptNone
+			if next == promptQuitSave {
+				m.status = "Enter a file name to save and quit, or ctrl+d to exit without saving"
+			} else {
+				m.status = "Discard cancelled"
+			}
+			return m, nil
+		}
+		return m, nil
+
+	case promptExport, promptQuitSave:
+		switch msg.Type {
+		case tea.KeyEsc:
+			was := m.promptMode
+			m.promptMode = promptNone
+			m.fileNameInput = nil
+			if was == promptQuitSave {
+				m.status = "Quit cancelled"
+			} else {
+				m.status = "Export cancelled"
+			}
+			return m, nil
+		case tea.KeyEnter:
+			return m.submitPrompt()
+		case tea.KeyCtrlD:
+			if m.promptMode == promptQuitSave {
+				m.discardReturn = promptQuitSave
+				m.promptMode = promptConfirmDiscard
+				m.status = ""
+			}
+			return m, nil
+		case tea.KeyCtrlC:
+			m.discardReturn = m.promptMode
+			m.promptMode = promptConfirmDiscard
+			m.status = ""
+			return m, nil
+		case tea.KeyBackspace:
+			if len(m.fileNameInput) > 0 {
+				m.fileNameInput = m.fileNameInput[:len(m.fileNameInput)-1]
+			}
+			return m, nil
+		case tea.KeyCtrlU:
+			m.fileNameInput = nil
+			return m, nil
+		case tea.KeyRunes:
+			m.fileNameInput = append(m.fileNameInput, msg.Runes...)
+			return m, nil
+		case tea.KeySpace:
+			m.fileNameInput = append(m.fileNameInput, ' ')
+			return m, nil
+		}
+	}
+	return m, nil
+}
+
+func (m *Model) submitPrompt() (tea.Model, tea.Cmd) {
+	raw := string(m.fileNameInput)
+	if m.promptMode == promptQuitSave && strings.TrimSpace(raw) == "" {
+		m.discardReturn = promptQuitSave
+		m.promptMode = promptConfirmDiscard
+		m.status = ""
+		return m, nil
+	}
+
+	name, err := normalizeMP3Name(raw)
+	if err != nil {
+		m.status = "File name error: " + err.Error()
+		return m, nil
+	}
+	if len(m.clips) == 0 {
+		m.status = "No clips to export"
+		return m, nil
+	}
+
+	outPath := filepath.Join(m.cfg.OutputDir, name)
+	if m.promptMode == promptQuitSave {
+		return m, m.beginExport(outPath, promptQuitSave, true)
+	}
+	return m, m.beginExport(outPath, promptExport, false)
 }
 
 func (m *Model) handleRenameKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -201,7 +374,7 @@ func (m *Model) handleRenameKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case tea.KeyCtrlC:
 		m.renaming = false
 		m.renameInput = nil
-		return m, tea.Quit
+		return m.startQuitPrompt()
 	case tea.KeyEsc:
 		m.renaming = false
 		m.renameInput = nil
@@ -397,27 +570,23 @@ func (m *Model) playSelected() (tea.Model, tea.Cmd) {
 	})
 }
 
-func (m *Model) startExport() (tea.Model, tea.Cmd) {
-	if m.exporting {
-		m.status = "Export already in progress"
-		return m, nil
-	}
-	if len(m.clips) == 0 {
-		m.status = "No clips to export"
-		return m, nil
-	}
-
+func (m *Model) beginExport(outPath string, returnPrompt promptMode, quitOnSuccess bool) tea.Cmd {
 	files := make([]string, 0, len(m.clips))
 	for _, clip := range m.clips {
 		files = append(files, m.clipPath(clip))
 	}
-	outPath := filepath.Join(m.cfg.DataDir, "export.mp3")
 	ffmpeg := m.cfg.Ffmpeg
 	m.exporting = true
+	m.promptMode = promptNone
 	m.status = "Exporting to " + outPath + "..."
-	return m, func() tea.Msg {
+	return func() tea.Msg {
 		err := ExportMP3(ffmpeg, files, outPath)
-		return exportDoneMsg{path: outPath, err: err}
+		return exportDoneMsg{
+			path:   outPath,
+			err:    err,
+			quit:   quitOnSuccess,
+			prompt: returnPrompt,
+		}
 	}
 }
 
@@ -458,4 +627,10 @@ func (m *Model) saveWithStatus(status string) {
 		return
 	}
 	m.status = status
+}
+
+func (m *Model) cleanupDataDir() {
+	if m.cfg.DataDir != "" {
+		_ = os.RemoveAll(m.cfg.DataDir)
+	}
 }
