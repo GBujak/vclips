@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func runCommand(name string, args ...string) (string, error) {
@@ -76,5 +77,43 @@ func TestProcessRecorderStartError(t *testing.T) {
 	rec := NewProcessRecorder(filepath.Join(dir, "does-not-exist"))
 	if err := rec.Start(filepath.Join(dir, "out.wav")); err == nil {
 		t.Fatal("Start should fail for a missing binary")
+	}
+}
+
+func TestProcessRecorderStopExitStatusOne(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "pw-record-exit-1")
+	body := "#!/bin/sh\nprintf 'RIFF' > \"$1\"\ntrap 'exit 1' INT\nwhile true; do sleep 0.05; done\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatalf("write script: %v", err)
+	}
+
+	rec := NewProcessRecorder(script)
+	out := filepath.Join(dir, "recording.wav")
+	if err := rec.Start(out); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	waitForFile(t, out)
+	if err := rec.Stop(); err != nil {
+		t.Fatalf("Stop should accept pw-record's SIGINT exit status 1: %v", err)
+	}
+}
+
+func TestProcessRecorderReportsEarlyFailure(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "pw-record-fail")
+	body := "#!/bin/sh\nexit 1\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatalf("write script: %v", err)
+	}
+
+	rec := NewProcessRecorder(script)
+	if err := rec.Start(filepath.Join(dir, "recording.wav")); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	// Give the script time to exit before Stop signals it.
+	time.Sleep(100 * time.Millisecond)
+	if err := rec.Stop(); err == nil {
+		t.Fatal("Stop should report a failure that happened before it was signalled")
 	}
 }

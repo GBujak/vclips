@@ -65,7 +65,9 @@ func (r *ProcessRecorder) Stop() error {
 		return errors.New("not recording")
 	}
 
-	_ = cmd.Process.Signal(os.Interrupt)
+	// Signal delivery tells us whether the process was still running when we
+	// asked it to stop. If it was already gone, its exit was not caused by us.
+	signalErr := cmd.Process.Signal(os.Interrupt)
 
 	select {
 	case err := <-done:
@@ -73,9 +75,17 @@ func (r *ProcessRecorder) Stop() error {
 			return nil
 		}
 		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) && exitErr.ExitCode() == -1 {
-			// Terminated by the SIGINT we sent; this is the normal stop path.
-			return nil
+		if errors.As(err, &exitErr) {
+			// Terminated directly by the SIGINT we sent.
+			if exitErr.ExitCode() == -1 {
+				return nil
+			}
+			// PipeWire's pw-record handles SIGINT itself and exits with
+			// status 1 on some versions. Since we successfully delivered
+			// the interrupt, treat that as the normal stop path.
+			if signalErr == nil && exitErr.ExitCode() == 1 {
+				return nil
+			}
 		}
 		return fmt.Errorf("stop pw-record: %w", err)
 	case <-time.After(3 * time.Second):
