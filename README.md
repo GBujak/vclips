@@ -1,12 +1,12 @@
 # vclips
 
 A keyboard-driven Bubble Tea TUI for recording, arranging, playing, and
-exporting audio clips.
+exporting temporary audio clips.
 
-Clips are stored as WAV files in a data directory (default: current directory)
-together with a `state.json` that keeps their order, names, and file names.
-Export concatenates the clips in list order into a single `export.mp3` using
-`ffmpeg`.
+Each run creates a randomized temporary directory in `/tmp` named
+`vclips-<uuid-v4>` and stores clips there. When you save, the mixed MP3 is
+written to the directory where you launched `vclips` (`pwd`). The temporary
+directory is removed when the program exits.
 
 ## Build
 
@@ -17,8 +17,7 @@ go build -o vclips .
 ## Run
 
 ```sh
-./vclips                  # use current directory for clips/state/export
-./vclips -dir ./my-clips  # use a custom directory
+./vclips
 ```
 
 External tools can be overridden with environment variables:
@@ -26,7 +25,6 @@ External tools can be overridden with environment variables:
 - `VCLIPS_PWRECORD` (default `pw-record`)
 - `VCLIPS_MPV` (default `mpv`)
 - `VCLIPS_FFMPEG` (default `ffmpeg`)
-- `VCLIPS_DIR` (default `.`, overridden by `-dir`)
 
 ### Try it with the bundled mocks
 
@@ -41,6 +39,20 @@ go run .
 
 The mock scripts log their invocations when `VCLIPS_MOCK_LOG` is set to a file
 path.
+
+## Saving and exiting
+
+- Press `x` to export the current clip list to an MP3. You are prompted for the
+  file name and the file is written to the current shell directory. The `.mp3`
+  extension is added automatically if omitted.
+- Press `q` or `ctrl+c` to open the save-and-quit prompt. Enter a file name and
+  press `enter` to export the MP3, remove the temporary directory, and quit.
+- In the quit prompt, press `ctrl+d` (or press `enter` with an empty name) to
+  request exiting without saving. You must confirm with `y`; `n` or `esc`
+  returns to the prompt.
+- `esc` in a filename prompt cancels it.
+- The temporary `/tmp/vclips-<uuid-v4>` directory is always deleted when the
+  application exits.
 
 ## Keyboard shortcuts
 
@@ -58,10 +70,10 @@ The same list is shown in the app by pressing `?`.
 | `p` / `enter` | Play selected clip with `mpv` in the current terminal |
 | `e` | Rename selected clip (`enter` save, `esc` cancel) |
 | `d` | Delete selected clip |
-| `x` | Export all clips in order to `export.mp3` with `ffmpeg` |
+| `x` | Prompt for an MP3 file name and export to current directory with `ffmpeg` |
 | `?` | Toggle help overlay |
-| `esc` | Close help / cancel rename |
-| `q` / `ctrl+c` | Quit |
+| `esc` | Close help / cancel rename or prompt |
+| `q` / `ctrl+c` | Prompt to save the mix as MP3 and quit, or confirm discard |
 
 Playback uses Bubble Tea's `tea.ExecProcess`, so `mpv` takes over the current
 terminal and control returns to the TUI when `mpv` quits.
@@ -72,7 +84,8 @@ terminal and control returns to the TUI when `mpv` quits.
 go test ./...
 ```
 
-Tests cover navigation, reordering, rename, delete, state persistence, help,
-recording and re-recording, playback command construction, and ffmpeg export.
-Mock-backed integration tests exercise `mock/pw-record`, `mock/mpv`, and
+Tests cover navigation, reordering, rename, delete, recording and re-recording,
+playback command construction, filename prompting and extension handling,
+export to the working directory, discard confirmation, `/tmp` cleanup, UUID v4
+naming, and mock-backed integration for `mock/pw-record`, `mock/mpv`, and
 `mock/ffmpeg`.
