@@ -429,7 +429,7 @@ func (m *Model) newClipFile() string {
 	now := time.Now().UnixNano()
 	for i := 0; ; i++ {
 		name := fmt.Sprintf("clip-%d-%d.wav", now, i)
-		if _, err := os.Stat(filepath.Join(m.cfg.DataDir, name)); errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Stat(filepath.Join(m.cfg.DataDir, name)); err != nil {
 			return name
 		}
 	}
