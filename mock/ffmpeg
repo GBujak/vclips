@@ -1,0 +1,31 @@
+#!/bin/sh
+# Mock ffmpeg: logs invocation and writes a dummy MP3 file at the output path
+# (the last command-line argument).
+set -u
+
+if [ -n "${VCLIPS_MOCK_LOG:-}" ]; then
+  {
+    printf 'ffmpeg'
+    for arg in "$@"; do printf ' %s' "$arg"; done
+    printf '\n'
+  } >> "$VCLIPS_MOCK_LOG"
+fi
+
+if [ -n "${VCLIPS_MOCK_FFMPEG_FAIL:-}" ]; then
+  echo "mock ffmpeg: forced failure" >&2
+  exit 1
+fi
+
+if [ "$#" -eq 0 ]; then
+  echo "usage: ffmpeg [options] output.mp3" >&2
+  exit 2
+fi
+
+out=""
+for arg in "$@"; do
+  out="$arg"
+done
+
+mkdir -p "$(dirname "$out")"
+printf 'ID3\x03\x00\x00\x00\x00\x00\x00mock-mp3-output' > "$out"
+exit 0

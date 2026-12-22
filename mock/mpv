@@ -1,0 +1,19 @@
+#!/bin/sh
+# Mock mpv: logs invocation and exits immediately so control returns to the TUI.
+set -u
+
+if [ -n "${VCLIPS_MOCK_LOG:-}" ]; then
+  {
+    printf 'mpv'
+    for arg in "$@"; do printf ' %s' "$arg"; done
+    printf '\n'
+  } >> "$VCLIPS_MOCK_LOG"
+fi
+
+if [ -n "${VCLIPS_MOCK_MPV_FAIL:-}" ]; then
+  echo "mock mpv: forced failure" >&2
+  exit 1
+fi
+
+echo "mock mpv: playing $*"
+exit 0

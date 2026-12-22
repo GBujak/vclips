@@ -1,0 +1,43 @@
+#!/bin/sh
+# Mock pw-record: writes a small dummy WAV file and then waits until it is
+# interrupted with SIGINT/SIGTERM (which is how recording is stopped).
+set -u
+
+trap 'exit 0' INT TERM
+
+if [ -n "${VCLIPS_MOCK_LOG:-}" ]; then
+  {
+    printf 'pw-record'
+    for arg in "$@"; do printf ' %s' "$arg"; done
+    printf '\n'
+  } >> "$VCLIPS_MOCK_LOG"
+fi
+
+if [ -n "${VCLIPS_MOCK_PWRECORD_FAIL:-}" ]; then
+  echo "mock pw-record: forced failure" >&2
+  exit 1
+fi
+
+out=""
+for arg in "$@"; do
+  case "$arg" in
+    -*) ;;
+    *) out="$arg" ;;
+  esac
+done
+
+if [ -z "$out" ]; then
+  echo "usage: pw-record [options] FILE" >&2
+  exit 2
+fi
+
+mkdir -p "$(dirname "$out")"
+printf 'RIFF\x24\x00\x00\x00WAVEfmt mock-pw-record-audio-data' > "$out"
+
+if [ -n "${VCLIPS_MOCK_PWRECORD_IMMEDIATE:-}" ]; then
+  exit 0
+fi
+
+while true; do
+  sleep 0.05
+done
