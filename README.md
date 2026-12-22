@@ -1,5 +1,8 @@
 # vclips
 
+> **Disclosure:** This project is a throwaway experiment and was vibecoded.
+> It is provided as-is, with no promises of maintenance or production readiness.
+
 A keyboard-driven Bubble Tea TUI for recording, arranging, playing, and
 exporting temporary audio clips.
 
