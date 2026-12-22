@@ -8,6 +8,43 @@ import (
 	"testing"
 )
 
+func TestNormalizeMP3Name(t *testing.T) {
+	cases := []struct {
+		in      string
+		want    string
+		wantErr bool
+	}{
+		{"mix", "mix.mp3", false},
+		{"mix.mp3", "mix.mp3", false},
+		{"MIX.MP3", "MIX.MP3", false},
+		{" my mix ", "my mix.mp3", false},
+		{"song.wav", "song.wav.mp3", false},
+		{"", "", true},
+		{"   ", "", true},
+		{"dir/mix", "", true},
+		{`dir\mix`, "", true},
+		{".", "", true},
+		{"..", "", true},
+		{".mp3", "", true},
+	}
+	for _, tc := range cases {
+		got, err := normalizeMP3Name(tc.in)
+		if tc.wantErr {
+			if err == nil {
+				t.Errorf("normalizeMP3Name(%q) = %q, want error", tc.in, got)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("normalizeMP3Name(%q) error: %v", tc.in, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("normalizeMP3Name(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
 func TestBuildFfmpegArgs(t *testing.T) {
 	if _, err := BuildFfmpegArgs(nil, "out.mp3"); err == nil {
 		t.Fatal("empty files should return an error")

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -26,10 +27,11 @@ func mockPath(t *testing.T, name string) string {
 func newTestModel(t *testing.T, mutate func(*Config)) *Model {
 	t.Helper()
 	cfg := Config{
-		DataDir:  t.TempDir(),
-		PwRecord: mockPath(t, "pw-record"),
-		Mpv:      mockPath(t, "mpv"),
-		Ffmpeg:   mockPath(t, "ffmpeg"),
+		DataDir:   t.TempDir(),
+		OutputDir: t.TempDir(),
+		PwRecord:  mockPath(t, "pw-record"),
+		Mpv:       mockPath(t, "mpv"),
+		Ffmpeg:    mockPath(t, "ffmpeg"),
 	}
 	if mutate != nil {
 		mutate(&cfg)
@@ -312,7 +314,8 @@ func TestHelpOverlay(t *testing.T) {
 		"j / down", "k / up", "J ", "K ",
 		"Record new clip", "Stop recording", "Re-record selected clip",
 		"Play selected clip", "Rename selected clip", "Delete selected clip",
-		"Export all clips", "Toggle this help", "Quit",
+		"Export all clips", "Toggle this help", "Save as MP3 and quit",
+		m.cfg.DataDir, m.cfg.OutputDir,
 	} {
 		if !strings.Contains(help, want) {
 			t.Errorf("help view missing %q:\n%s", want, help)
@@ -340,10 +343,16 @@ func TestHelpOverlay(t *testing.T) {
 		t.Fatal("esc should close help")
 	}
 
-	// q quits even from help.
+	// q opens the save/quit prompt even from help.
 	pressKey(m, keyRunes("?"))
-	if cmd := pressKey(m, keyRunes("q")); cmd == nil {
-		t.Fatal("q in help should return quit command")
+	if cmd := pressKey(m, keyRunes("q")); cmd != nil {
+		t.Fatal("q in help should not quit immediately")
+	}
+	if m.showHelp {
+		t.Fatal("help should close when quit prompt opens")
+	}
+	if m.promptMode != promptQuitSave {
+		t.Fatalf("promptMode = %v, want promptQuitSave", m.promptMode)
 	}
 }
 
@@ -416,14 +425,17 @@ func TestRecordQuitStopsRecorder(t *testing.T) {
 	waitForFile(t, filepath.Join(m.cfg.DataDir, m.recordFile))
 
 	cmd := pressKey(m, keyRunes("q"))
-	if cmd == nil {
-		t.Fatal("q while recording should quit")
+	if cmd != nil {
+		t.Fatal("q while recording should open the save/quit prompt, not quit immediately")
 	}
 	if m.recording {
-		t.Fatal("quitting should stop recording")
+		t.Fatal("q should stop recording")
 	}
 	if len(m.clips) != 1 {
-		t.Fatalf("clips after quit = %v", clipNames(m))
+		t.Fatalf("clips after q = %v", clipNames(m))
+	}
+	if m.promptMode != promptQuitSave {
+		t.Fatalf("promptMode = %v, want promptQuitSave", m.promptMode)
 	}
 }
 
@@ -599,16 +611,48 @@ func TestExportWithMock(t *testing.T) {
 	a := seedClip(t, m, "Alpha")
 	b := seedClip(t, m, "Bravo")
 
-	cmd := pressKey(m, keyRunes("x"))
+	// x opens the export filename prompt.
+	if cmd := pressKey(m, keyRunes("x")); cmd != nil {
+		t.Fatal("x should only open the filename prompt")
+	}
+	if m.promptMode != promptExport {
+		t.Fatalf("promptMode = %v, want promptExport", m.promptMode)
+	}
+	view := m.View()
+	if !strings.Contains(view, "Export to MP3") || !strings.Contains(view, m.cfg.OutputDir) {
+		t.Fatalf("export prompt view missing info:\n%s", view)
+	}
+
+	// Empty name is rejected and keeps the prompt open.
+	if cmd := pressKey(m, tea.KeyMsg{Type: tea.KeyEnter}); cmd != nil {
+		t.Fatal("empty export name should not start an export")
+	}
+	if m.promptMode != promptExport || !strings.Contains(m.status, "File name error") {
+		t.Fatalf("expected filename error, mode=%v status=%q", m.promptMode, m.status)
+	}
+
+	// Esc cancels the export prompt.
+	pressKey(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if m.promptMode != promptNone || !strings.Contains(m.status, "Export cancelled") {
+		t.Fatalf("esc did not cancel export prompt: mode=%v status=%q", m.promptMode, m.status)
+	}
+
+	// Type a name without .mp3; it should be appended automatically.
+	pressKey(m, keyRunes("x"))
+	pressKey(m, keyRunes("mix"))
+	cmd := pressKey(m, tea.KeyMsg{Type: tea.KeyEnter})
 	if cmd == nil {
-		t.Fatal("export should return a command")
+		t.Fatal("enter in export prompt should return an export command")
 	}
 	if !m.exporting {
 		t.Fatal("exporting flag should be set")
 	}
-	// A second export request is ignored while one is in flight.
+	if m.promptMode != promptNone {
+		t.Fatalf("prompt should close while exporting, got %v", m.promptMode)
+	}
+	// Keys are ignored while an export is in flight.
 	if second := pressKey(m, keyRunes("x")); second != nil {
-		t.Fatal("second export while exporting should be ignored")
+		t.Fatal("key presses while exporting should be ignored")
 	}
 
 	msg := cmd()
@@ -619,15 +663,21 @@ func TestExportWithMock(t *testing.T) {
 	if exportMsg.err != nil {
 		t.Fatalf("export failed: %v", exportMsg.err)
 	}
-	m.Update(exportMsg)
+	_, afterCmd := m.Update(exportMsg)
+	if afterCmd != nil {
+		t.Fatal("manual export should not quit the app")
+	}
 	if m.exporting {
 		t.Fatal("exporting flag should clear after done")
 	}
 
-	outPath := filepath.Join(m.cfg.DataDir, "export.mp3")
+	outPath := filepath.Join(m.cfg.OutputDir, "mix.mp3")
 	info, err := os.Stat(outPath)
 	if err != nil || info.Size() == 0 {
 		t.Fatalf("exported mp3 missing or empty: info=%v err=%v", info, err)
+	}
+	if _, err := os.Stat(m.cfg.DataDir); err != nil {
+		t.Fatalf("manual export should not clean up temp dir: %v", err)
 	}
 	if !strings.Contains(m.status, "Exported to") {
 		t.Fatalf("status = %q", m.status)
@@ -657,7 +707,9 @@ func TestExportFailureWithMock(t *testing.T) {
 	m := newTestModel(t, nil)
 	seedClip(t, m, "Alpha")
 
-	cmd := pressKey(m, keyRunes("x"))
+	pressKey(m, keyRunes("x"))
+	pressKey(m, keyRunes("badname"))
+	cmd := pressKey(m, tea.KeyMsg{Type: tea.KeyEnter})
 	if cmd == nil {
 		t.Fatal("export should return a command")
 	}
@@ -675,6 +727,18 @@ func TestExportFailureWithMock(t *testing.T) {
 	}
 	if !strings.Contains(m.status, "Export failed") {
 		t.Fatalf("status = %q", m.status)
+	}
+	if m.promptMode != promptExport {
+		t.Fatalf("failed export should restore prompt, got %v", m.promptMode)
+	}
+	if string(m.fileNameInput) != "badname" {
+		t.Fatalf("failed export should preserve filename, got %q", string(m.fileNameInput))
+	}
+	if _, err := os.Stat(m.cfg.DataDir); err != nil {
+		t.Fatalf("failed export should keep temp dir: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(m.cfg.OutputDir, "badname.mp3")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed export should not create output, stat err=%v", err)
 	}
 }
 
@@ -723,10 +787,11 @@ func TestStatePersistence(t *testing.T) {
 
 	// NewModel reloads previously saved clips.
 	cfg := Config{
-		DataDir:  dir,
-		PwRecord: mockPath(t, "pw-record"),
-		Mpv:      mockPath(t, "mpv"),
-		Ffmpeg:   mockPath(t, "ffmpeg"),
+		DataDir:   dir,
+		OutputDir: t.TempDir(),
+		PwRecord:  mockPath(t, "pw-record"),
+		Mpv:       mockPath(t, "mpv"),
+		Ffmpeg:    mockPath(t, "ffmpeg"),
 	}
 	m, err := NewModel(cfg)
 	if err != nil {
@@ -745,5 +810,233 @@ func TestStatePersistence(t *testing.T) {
 	}
 	if _, err := NewModel(cfg); err == nil {
 		t.Fatal("NewModel should fail on corrupt state")
+	}
+}
+
+func TestQuitSavePromptExportsAndCleansUp(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "mock.log")
+	t.Setenv("VCLIPS_MOCK_LOG", logPath)
+
+	m := newTestModel(t, nil)
+	seedClip(t, m, "Alpha")
+
+	pressKey(m, keyRunes("q"))
+	if m.promptMode != promptQuitSave {
+		t.Fatalf("promptMode = %v, want promptQuitSave", m.promptMode)
+	}
+	view := m.View()
+	if !strings.Contains(view, "Save mix as MP3 and quit") ||
+		!strings.Contains(view, m.cfg.OutputDir) {
+		t.Fatalf("quit prompt view missing info:\n%s", view)
+	}
+
+	pressKey(m, keyRunes("my"))
+	pressKey(m, tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}})
+	pressKey(m, keyRunes("mix"))
+	cmd := pressKey(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd == nil {
+		t.Fatal("enter in quit prompt should start export")
+	}
+	msg := cmd()
+	exportMsg, ok := msg.(exportDoneMsg)
+	if !ok {
+		t.Fatalf("export command returned %T, want exportDoneMsg", msg)
+	}
+	if exportMsg.err != nil {
+		t.Fatalf("export failed: %v", exportMsg.err)
+	}
+	_, quitCmd := m.Update(exportMsg)
+	if quitCmd == nil {
+		t.Fatal("successful save-and-quit export should return a quit command")
+	}
+
+	outPath := filepath.Join(m.cfg.OutputDir, "my mix.mp3")
+	info, err := os.Stat(outPath)
+	if err != nil || info.Size() == 0 {
+		t.Fatalf("exported mp3 missing or empty: info=%v err=%v", info, err)
+	}
+	if _, err := os.Stat(m.cfg.DataDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("temp data dir should be cleaned up on save-and-quit, stat err=%v", err)
+	}
+	if !strings.Contains(m.status, "Exported to") {
+		t.Fatalf("status = %q", m.status)
+	}
+
+	logData, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("read mock log: %v", err)
+	}
+	if !strings.Contains(string(logData), outPath) {
+		t.Fatalf("ffmpeg mock log missing output path %q:\n%s", outPath, logData)
+	}
+}
+
+func TestQuitPromptCancelAndDiscardConfirmation(t *testing.T) {
+	m := newTestModel(t, nil)
+	seedClip(t, m, "Alpha")
+
+	// ctrl+c opens the save/quit prompt rather than quitting immediately.
+	pressKey(m, tea.KeyMsg{Type: tea.KeyCtrlC})
+	if m.promptMode != promptQuitSave {
+		t.Fatalf("ctrl+c promptMode = %v, want promptQuitSave", m.promptMode)
+	}
+	pressKey(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if m.promptMode != promptNone {
+		t.Fatalf("esc promptMode = %v, want promptNone", m.promptMode)
+	}
+	if _, err := os.Stat(m.cfg.DataDir); err != nil {
+		t.Fatalf("cancelled prompt should keep temp dir: %v", err)
+	}
+
+	// Ctrl+D asks for confirmation; n goes back to the filename prompt.
+	pressKey(m, keyRunes("q"))
+	pressKey(m, tea.KeyMsg{Type: tea.KeyCtrlD})
+	if m.promptMode != promptConfirmDiscard {
+		t.Fatalf("ctrl+d promptMode = %v, want promptConfirmDiscard", m.promptMode)
+	}
+	if !strings.Contains(m.View(), "Exit without saving?") {
+		t.Fatalf("confirmation view missing prompt:\n%s", m.View())
+	}
+	pressKey(m, keyRunes("n"))
+	if m.promptMode != promptQuitSave {
+		t.Fatalf("n promptMode = %v, want promptQuitSave", m.promptMode)
+	}
+	if _, err := os.Stat(m.cfg.DataDir); err != nil {
+		t.Fatalf("cancelled discard should keep temp dir: %v", err)
+	}
+	pressKey(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if m.promptMode != promptNone {
+		t.Fatalf("esc promptMode = %v, want promptNone", m.promptMode)
+	}
+
+	// Empty filename + enter also asks to confirm exit without saving.
+	pressKey(m, keyRunes("q"))
+	if cmd := pressKey(m, tea.KeyMsg{Type: tea.KeyEnter}); cmd != nil {
+		t.Fatal("empty enter in quit prompt should ask for confirmation, not quit")
+	}
+	if m.promptMode != promptConfirmDiscard {
+		t.Fatalf("empty enter promptMode = %v, want promptConfirmDiscard", m.promptMode)
+	}
+	cmd := pressKey(m, keyRunes("y"))
+	if cmd == nil {
+		t.Fatal("y should confirm exit without saving")
+	}
+	if _, err := os.Stat(m.cfg.DataDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("temp data dir should be cleaned up on discard, stat err=%v", err)
+	}
+	entries, err := os.ReadDir(m.cfg.OutputDir)
+	if err != nil {
+		t.Fatalf("read output dir: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("discard should not create MP3 files, found %v", entries)
+	}
+}
+
+func TestQuitSaveExportFailureRestoresPrompt(t *testing.T) {
+	t.Setenv("VCLIPS_MOCK_FFMPEG_FAIL", "1")
+	m := newTestModel(t, nil)
+	seedClip(t, m, "Alpha")
+
+	pressKey(m, keyRunes("q"))
+	pressKey(m, keyRunes("fail"))
+	cmd := pressKey(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd == nil {
+		t.Fatal("enter in quit prompt should start export")
+	}
+	msg := cmd()
+	exportMsg, ok := msg.(exportDoneMsg)
+	if !ok {
+		t.Fatalf("export command returned %T", msg)
+	}
+	m.Update(exportMsg)
+	if m.promptMode != promptQuitSave {
+		t.Fatalf("failed quit export should restore prompt, got %v", m.promptMode)
+	}
+	if string(m.fileNameInput) != "fail" {
+		t.Fatalf("failed quit export should preserve filename, got %q", string(m.fileNameInput))
+	}
+	if m.exporting {
+		t.Fatal("exporting flag should clear on failure")
+	}
+	if !strings.Contains(m.status, "Export failed") {
+		t.Fatalf("status = %q", m.status)
+	}
+	if _, err := os.Stat(m.cfg.DataDir); err != nil {
+		t.Fatalf("failed quit export should keep temp dir: %v", err)
+	}
+
+	// ctrl+c from the prompt asks to confirm discard; esc returns to prompt.
+	pressKey(m, tea.KeyMsg{Type: tea.KeyCtrlC})
+	if m.promptMode != promptConfirmDiscard {
+		t.Fatalf("ctrl+c promptMode = %v, want promptConfirmDiscard", m.promptMode)
+	}
+	pressKey(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if m.promptMode != promptQuitSave {
+		t.Fatalf("esc after discard confirm should return to quit prompt, got %v", m.promptMode)
+	}
+
+	// Ctrl+D then y discards and cleans up.
+	pressKey(m, tea.KeyMsg{Type: tea.KeyCtrlD})
+	cmd = pressKey(m, keyRunes("y"))
+	if cmd == nil {
+		t.Fatal("y should quit after confirm discard")
+	}
+	if _, err := os.Stat(m.cfg.DataDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("temp data dir should be cleaned up, stat err=%v", err)
+	}
+}
+
+func TestNewModelCreatesRandomTempDataDir(t *testing.T) {
+	re := regexp.MustCompile(`^vclips-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+	baseCfg := func() Config {
+		return Config{
+			OutputDir: t.TempDir(),
+			PwRecord:  mockPath(t, "pw-record"),
+			Mpv:       mockPath(t, "mpv"),
+			Ffmpeg:    mockPath(t, "ffmpeg"),
+		}
+	}
+
+	m1, err := NewModel(baseCfg())
+	if err != nil {
+		t.Fatalf("NewModel 1: %v", err)
+	}
+	defer os.RemoveAll(m1.cfg.DataDir)
+	m2, err := NewModel(baseCfg())
+	if err != nil {
+		t.Fatalf("NewModel 2: %v", err)
+	}
+	defer os.RemoveAll(m2.cfg.DataDir)
+
+	if m1.cfg.DataDir == m2.cfg.DataDir {
+		t.Fatalf("two models shared temp dir %q", m1.cfg.DataDir)
+	}
+	for _, dir := range []string{m1.cfg.DataDir, m2.cfg.DataDir} {
+		if filepath.Dir(dir) != os.TempDir() {
+			t.Errorf("temp dir %q is not directly inside %q", dir, os.TempDir())
+		}
+		if !re.MatchString(filepath.Base(dir)) {
+			t.Errorf("temp dir %q does not match vclips-<uuid-v4>", dir)
+		}
+		info, err := os.Stat(dir)
+		if err != nil || !info.IsDir() {
+			t.Errorf("temp dir %q missing or not a directory: info=%v err=%v", dir, info, err)
+		}
+	}
+
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd: %v", err)
+	}
+	cfg := baseCfg()
+	cfg.DataDir = t.TempDir()
+	cfg.OutputDir = ""
+	m3, err := NewModel(cfg)
+	if err != nil {
+		t.Fatalf("NewModel 3: %v", err)
+	}
+	if m3.cfg.OutputDir != cwd {
+		t.Fatalf("default OutputDir = %q, want cwd %q", m3.cfg.OutputDir, cwd)
 	}
 }
