@@ -78,8 +78,8 @@ The same list is shown in the app by pressing `?`.
 | `esc` | Close help / cancel rename or prompt |
 | `q` / `ctrl+c` | Prompt to save the mix as MP3 and quit, or confirm discard |
 
-Recorded clips are loudness-normalized immediately with `ffmpeg`
-(`loudnorm=I=-16:TP=-1.5:LRA=11`) before being added to the clip list.
+Recorded clips are denoised and loudness-normalized immediately with `ffmpeg`
+(`afftdn=nf=-25,loudnorm=I=-16:TP=-1.5:LRA=11`) before being added to the clip list.
 
 Playback uses Bubble Tea's `tea.ExecProcess`, so `mpv` takes over the current
 terminal and control returns to the TUI when `mpv` quits.

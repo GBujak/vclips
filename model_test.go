@@ -418,8 +418,8 @@ func TestRecordNewClipWithMock(t *testing.T) {
 	if !strings.Contains(logText, "pw-record") {
 		t.Fatalf("mock pw-record was not logged:\n%s", logData)
 	}
-	if !strings.Contains(logText, "-af loudnorm") {
-		t.Fatalf("recorded audio was not normalized with ffmpeg:\n%s", logData)
+	if !strings.Contains(logText, "-af afftdn=nf=-25,loudnorm") {
+		t.Fatalf("recorded audio was not denoised and normalized with ffmpeg:\n%s", logData)
 	}
 }
 

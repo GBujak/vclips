@@ -173,7 +173,7 @@ func TestBuildNormalizeArgs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildNormalizeArgs: %v", err)
 	}
-	want := []string{"-y", "-i", "in.wav", "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "out.wav"}
+	want := []string{"-y", "-i", "in.wav", "-af", "afftdn=nf=-25,loudnorm=I=-16:TP=-1.5:LRA=11", "out.wav"}
 	if !reflect.DeepEqual(args, want) {
 		t.Fatalf("normalize args = %v, want %v", args, want)
 	}
@@ -207,7 +207,7 @@ func TestNormalizeAudioWithMock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read mock log: %v", err)
 	}
-	want := "ffmpeg -y -i " + path + " -af loudnorm=I=-16:TP=-1.5:LRA=11 " + path + ".normalized.wav"
+	want := "ffmpeg -y -i " + path + " -af afftdn=nf=-25,loudnorm=I=-16:TP=-1.5:LRA=11 " + path + ".normalized.wav"
 	if !strings.Contains(string(logData), want) {
 		t.Fatalf("mock log = %q, want it to contain %q", logData, want)
 	}

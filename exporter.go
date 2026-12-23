@@ -85,13 +85,13 @@ func BuildNormalizeArgs(inPath, outPath string) ([]string, error) {
 	return []string{
 		"-y",
 		"-i", inPath,
-		"-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
+		"-af", "afftdn=nf=-25,loudnorm=I=-16:TP=-1.5:LRA=11",
 		outPath,
 	}, nil
 }
 
-// NormalizeAudio runs ffmpeg's loudnorm filter on path and atomically replaces
-// the original file with the normalized output.
+// NormalizeAudio denoises and loudness-normalizes path with ffmpeg, then
+// atomically replaces the original file with the processed output.
 func NormalizeAudio(ffmpegBin string, path string) error {
 	if path == "" {
 		return errors.New("missing audio path")
