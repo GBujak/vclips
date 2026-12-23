@@ -530,16 +530,22 @@ func (m *Model) stopRecording() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
+	if target >= 0 && target >= len(m.clips) {
+		_ = os.Remove(newPath)
+		m.status = "Re-record target no longer exists"
+		return m, nil
+	}
+
+	if err := NormalizeAudio(m.cfg.Ffmpeg, newPath); err != nil {
+		_ = os.Remove(newPath)
+		m.status = "Recording failed: " + err.Error()
+		return m, nil
+	}
+
 	if target < 0 {
 		m.clips = append(m.clips, Clip{Name: name, File: file})
 		m.cursor = len(m.clips) - 1
 		m.saveWithStatus(fmt.Sprintf("Recorded %q", name))
-		return m, nil
-	}
-
-	if target >= len(m.clips) {
-		_ = os.Remove(newPath)
-		m.status = "Re-record target no longer exists"
 		return m, nil
 	}
 

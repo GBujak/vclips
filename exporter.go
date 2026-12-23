@@ -3,7 +3,9 @@ package main
 import (
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
@@ -68,6 +70,49 @@ func ExportMP3(ffmpegBin string, files []string, outPath string) error {
 	if err != nil {
 		return err
 	}
+	return runFfmpeg(ffmpegBin, args)
+}
+
+// BuildNormalizeArgs constructs an ffmpeg invocation that loudness-normalizes
+// a recording in place via a temporary output file.
+func BuildNormalizeArgs(inPath, outPath string) ([]string, error) {
+	if inPath == "" {
+		return nil, errors.New("missing input path")
+	}
+	if outPath == "" {
+		return nil, errors.New("missing output path")
+	}
+	return []string{
+		"-y",
+		"-i", inPath,
+		"-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
+		outPath,
+	}, nil
+}
+
+// NormalizeAudio runs ffmpeg's loudnorm filter on path and atomically replaces
+// the original file with the normalized output.
+func NormalizeAudio(ffmpegBin string, path string) error {
+	if path == "" {
+		return errors.New("missing audio path")
+	}
+	tmpPath := path + ".normalized" + filepath.Ext(path)
+	args, err := BuildNormalizeArgs(path, tmpPath)
+	if err != nil {
+		return err
+	}
+	if err := runFfmpeg(ffmpegBin, args); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("normalize audio: %w", err)
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("replace recording with normalized audio: %w", err)
+	}
+	return nil
+}
+
+func runFfmpeg(ffmpegBin string, args []string) error {
 	cmd := exec.Command(ffmpegBin, args...)
 	output, err := cmd.CombinedOutput()
 	if err != nil {

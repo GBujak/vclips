@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -158,6 +159,85 @@ func TestExportMP3SingleClipWithMock(t *testing.T) {
 	}
 	if strings.Contains(logText, "filter_complex") {
 		t.Fatalf("single clip export should not use concat filter: %q", logText)
+	}
+}
+
+func TestBuildNormalizeArgs(t *testing.T) {
+	if _, err := BuildNormalizeArgs("", "out.wav"); err == nil {
+		t.Fatal("empty input should return an error")
+	}
+	if _, err := BuildNormalizeArgs("in.wav", ""); err == nil {
+		t.Fatal("empty output should return an error")
+	}
+	args, err := BuildNormalizeArgs("in.wav", "out.wav")
+	if err != nil {
+		t.Fatalf("BuildNormalizeArgs: %v", err)
+	}
+	want := []string{"-y", "-i", "in.wav", "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "out.wav"}
+	if !reflect.DeepEqual(args, want) {
+		t.Fatalf("normalize args = %v, want %v", args, want)
+	}
+}
+
+func TestNormalizeAudioWithMock(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "mock.log")
+	t.Setenv("VCLIPS_MOCK_LOG", logPath)
+
+	path := filepath.Join(dir, "clip.wav")
+	if err := os.WriteFile(path, []byte("RIFF raw"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := NormalizeAudio(mockPath(t, "ffmpeg"), path); err != nil {
+		t.Fatalf("NormalizeAudio: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read normalized file: %v", err)
+	}
+	if !strings.HasPrefix(string(data), "ID3") {
+		t.Fatalf("normalized content not replaced: %q", data)
+	}
+	if _, err := os.Stat(path + ".normalized.wav"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("temporary normalized file should be gone: %v", err)
+	}
+
+	logData, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("read mock log: %v", err)
+	}
+	want := "ffmpeg -y -i " + path + " -af loudnorm=I=-16:TP=-1.5:LRA=11 " + path + ".normalized.wav"
+	if !strings.Contains(string(logData), want) {
+		t.Fatalf("mock log = %q, want it to contain %q", logData, want)
+	}
+}
+
+func TestNormalizeAudioFailureWithMock(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("VCLIPS_MOCK_FFMPEG_FAIL", "1")
+	path := filepath.Join(dir, "clip.wav")
+	original := []byte("RIFF raw")
+	if err := os.WriteFile(path, original, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	err := NormalizeAudio(mockPath(t, "ffmpeg"), path)
+	if err == nil {
+		t.Fatal("NormalizeAudio should fail when mock ffmpeg fails")
+	}
+	if !strings.Contains(err.Error(), "normalize audio") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	data, readErr := os.ReadFile(path)
+	if readErr != nil {
+		t.Fatalf("read original: %v", readErr)
+	}
+	if !reflect.DeepEqual(data, original) {
+		t.Fatalf("failed normalize should preserve original, got %q", data)
+	}
+	if _, statErr := os.Stat(path + ".normalized.wav"); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("failed normalize should remove temp file: %v", statErr)
 	}
 }
 

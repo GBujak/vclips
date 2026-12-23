@@ -414,8 +414,34 @@ func TestRecordNewClipWithMock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read mock log: %v", err)
 	}
-	if !strings.Contains(string(logData), "pw-record") {
+	logText := string(logData)
+	if !strings.Contains(logText, "pw-record") {
 		t.Fatalf("mock pw-record was not logged:\n%s", logData)
+	}
+	if !strings.Contains(logText, "-af loudnorm") {
+		t.Fatalf("recorded audio was not normalized with ffmpeg:\n%s", logData)
+	}
+}
+
+func TestRecordNormalizationFailureWithMock(t *testing.T) {
+	t.Setenv("VCLIPS_MOCK_FFMPEG_FAIL", "1")
+	m := newTestModel(t, nil)
+	pressKey(m, keyRunes("r"))
+	waitForFile(t, filepath.Join(m.cfg.DataDir, m.recordFile))
+	pendingPath := filepath.Join(m.cfg.DataDir, m.recordFile)
+
+	pressKey(m, keyRunes("s"))
+	if m.recording {
+		t.Fatal("recording should be stopped")
+	}
+	if len(m.clips) != 0 {
+		t.Fatalf("unnormalized recording should not be kept: %v", clipNames(m))
+	}
+	if _, err := os.Stat(pendingPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed recording file should be removed, err=%v", err)
+	}
+	if !strings.Contains(m.status, "Recording failed") {
+		t.Fatalf("status = %q", m.status)
 	}
 }
 
