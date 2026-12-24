@@ -625,6 +625,62 @@ func TestPlayback(t *testing.T) {
 	}
 }
 
+func TestPreviewAllRebuildsEveryPress(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "mock.log")
+	t.Setenv("VCLIPS_MOCK_LOG", logPath)
+
+	m := newTestModel(t, nil)
+	if cmd := pressKey(m, keyRunes("P")); cmd != nil {
+		t.Fatal("preview with no clips should return nil command")
+	}
+	if !strings.Contains(m.status, "No clips") {
+		t.Fatalf("status = %q", m.status)
+	}
+
+	a := seedClip(t, m, "Alpha")
+	b := seedClip(t, m, "Bravo")
+	cmd := pressKey(m, keyRunes("P"))
+	if cmd == nil {
+		t.Fatal("preview should return a playback command")
+	}
+	preview := m.previewPath()
+	if filepath.Dir(preview) != m.cfg.DataDir {
+		t.Fatalf("preview path %q not in temp dir %q", preview, m.cfg.DataDir)
+	}
+	if _, err := os.Stat(preview); err != nil {
+		t.Fatalf("preview file missing: %v", err)
+	}
+	logData, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("read mock log: %v", err)
+	}
+	log := string(logData)
+	if strings.Count(log, "ffmpeg") != 1 {
+		t.Fatalf("expected one ffmpeg join, log:\n%s", log)
+	}
+	if !strings.Contains(log, m.clipPath(a)) || !strings.Contains(log, m.clipPath(b)) || !strings.Contains(log, preview) {
+		t.Fatalf("join args missing clips or preview path:\n%s", log)
+	}
+
+	// Reordering the clip list must trigger a fresh join on the next press.
+	m.clips[0], m.clips[1] = m.clips[1], m.clips[0]
+	if cmd := pressKey(m, keyRunes("P")); cmd == nil {
+		t.Fatal("second preview should return a playback command")
+	}
+	logData, err = os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("read mock log: %v", err)
+	}
+	log = string(logData)
+	lines := strings.Split(strings.TrimSpace(log), "\n")
+	if len(lines) != 2 || !strings.HasPrefix(lines[0], "ffmpeg") || !strings.HasPrefix(lines[1], "ffmpeg") {
+		t.Fatalf("expected a fresh ffmpeg join on every press, log:\n%s", log)
+	}
+	if strings.Index(lines[1], m.clipPath(b)) > strings.Index(lines[1], m.clipPath(a)) {
+		t.Fatalf("second join did not use updated clip order:\n%s", lines[1])
+	}
+}
+
 func TestExportWithMock(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "mock.log")
 	t.Setenv("VCLIPS_MOCK_LOG", logPath)

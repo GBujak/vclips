@@ -119,6 +119,7 @@ func (m *Model) helpView() string {
 		"  s / enter     Stop recording (while recording)",
 		"  R             Re-record selected clip (replaces it)",
 		"  p / enter     Play selected clip with mpv in the terminal",
+		"  P             Preview-play the whole mix joined in the temp dir",
 		"  e             Rename selected clip",
 		"  d             Delete selected clip",
 		"  x             Export all clips to an MP3 in the current directory",

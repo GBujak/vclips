@@ -71,6 +71,7 @@ The same list is shown in the app by pressing `?`.
 | `s` / `enter` | Stop recording (while recording) |
 | `R` | Re-record selected clip in place |
 | `p` / `enter` | Play selected clip with `mpv` in the current terminal |
+| `P` | Join all clips into a temporary MP3 and preview-play with `mpv` |
 | `e` | Rename selected clip (`enter` save, `esc` cancel) |
 | `d` | Delete selected clip |
 | `x` | Prompt for an MP3 file name and export to current directory with `ffmpeg` |

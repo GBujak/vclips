@@ -238,6 +238,8 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.startRecording(m.cursor)
 	case "p", "enter":
 		return m.playSelected()
+	case "P":
+		return m.playAll()
 	case "d":
 		m.deleteSelected()
 		return m, nil
@@ -571,6 +573,37 @@ func (m *Model) playSelected() (tea.Model, tea.Cmd) {
 	clip := m.clips[m.cursor]
 	cmd := m.playCommand(clip)
 	m.status = fmt.Sprintf("Playing %q", clip.Name)
+	return m, tea.ExecProcess(cmd, func(err error) tea.Msg {
+		return playbackDoneMsg{err: err}
+	})
+}
+
+func (m *Model) previewPath() string {
+	return filepath.Join(m.cfg.DataDir, "preview.mp3")
+}
+
+// playAll joins the current clip list into a fresh temporary MP3 on every call,
+// then plays it with mpv.
+func (m *Model) playAll() (tea.Model, tea.Cmd) {
+	if len(m.clips) == 0 {
+		m.status = "No clips to play"
+		return m, nil
+	}
+	files := make([]string, 0, len(m.clips))
+	for _, clip := range m.clips {
+		files = append(files, m.clipPath(clip))
+	}
+	outPath := m.previewPath()
+	// Always rebuild from scratch so changes to the clip list are picked up
+	// and a failed join never leaves a stale preview behind.
+	_ = os.Remove(outPath)
+	if err := ExportMP3(m.cfg.Ffmpeg, files, outPath); err != nil {
+		_ = os.Remove(outPath)
+		m.status = "Preview failed: " + err.Error()
+		return m, nil
+	}
+	cmd := exec.Command(m.cfg.Mpv, outPath)
+	m.status = "Playing all clips"
 	return m, tea.ExecProcess(cmd, func(err error) tea.Msg {
 		return playbackDoneMsg{err: err}
 	})
