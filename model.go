@@ -50,7 +50,10 @@ type Model struct {
 	recordFile    string
 	recordingName string
 
-	recorder Recorder
+	recorder       Recorder
+	monitor        Monitor
+	monitorEnabled bool // user preference toggled with m
+	monitoring     bool // whether the monitor is active during this recording
 
 	exporting bool
 	status    string
@@ -68,6 +71,9 @@ type Model struct {
 func NewModel(cfg Config) (*Model, error) {
 	if cfg.PwRecord == "" {
 		cfg.PwRecord = "pw-record"
+	}
+	if cfg.PwPlay == "" {
+		cfg.PwPlay = "pw-play"
 	}
 	if cfg.Mpv == "" {
 		cfg.Mpv = "mpv"
@@ -118,10 +124,12 @@ func NewModel(cfg Config) (*Model, error) {
 	}
 
 	m := &Model{
-		cfg:          cfg,
-		clips:        state.Clips,
-		recorder:     NewProcessRecorder(cfg.PwRecord),
-		recordTarget: -1,
+		cfg:            cfg,
+		clips:          state.Clips,
+		recorder:       NewProcessRecorder(cfg.PwRecord),
+		monitor:        NewLiveMonitor(cfg.PwRecord, cfg.PwPlay),
+		monitorEnabled: true,
+		recordTarget:   -1,
 	}
 	if m.cursor >= len(m.clips) {
 		m.cursor = len(m.clips) - 1
@@ -193,6 +201,8 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "q", "ctrl+c":
 			m.stopRecording()
 			return m.startQuitPrompt()
+		case "m":
+			m.toggleMonitor()
 		case "?":
 			m.showHelp = !m.showHelp
 		}
@@ -236,6 +246,9 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m.startRecording(m.cursor)
+	case "m":
+		m.toggleMonitor()
+		return m, nil
 	case "p", "enter":
 		return m.playSelected()
 	case "P":
@@ -500,14 +513,60 @@ func (m *Model) startRecording(target int) (tea.Model, tea.Cmd) {
 	m.recording = true
 	m.recordTarget = target
 	m.recordFile = file
+	m.monitoring = false
+	if m.monitorEnabled && m.monitor != nil {
+		if err := m.monitor.Start(); err == nil {
+			m.monitoring = true
+		}
+	}
 	if target < 0 {
 		m.recordingName = m.uniqueClipName()
-		m.status = fmt.Sprintf("Recording %q... press s or enter to stop", m.recordingName)
 	} else {
 		m.recordingName = m.clips[target].Name
-		m.status = fmt.Sprintf("Re-recording %q... press s or enter to stop", m.recordingName)
 	}
+	m.status = m.recordingStatus()
 	return m, nil
+}
+
+func (m *Model) recordingStatus() string {
+	action := "Recording"
+	if m.recordTarget >= 0 {
+		action = "Re-recording"
+	}
+	monitorState := "monitor off"
+	if m.monitoring {
+		monitorState = "monitor on"
+	}
+	return fmt.Sprintf("%s %q... press s or enter to stop (%s)", action, m.recordingName, monitorState)
+}
+
+// toggleMonitor flips live monitoring for the current and subsequent
+// recordings. When turned on mid-recording it starts immediately.
+func (m *Model) toggleMonitor() {
+	m.monitorEnabled = !m.monitorEnabled
+	if !m.recording {
+		if m.monitorEnabled {
+			m.status = "Live monitoring on"
+		} else {
+			m.status = "Live monitoring off"
+		}
+		return
+	}
+	if m.monitorEnabled {
+		if m.monitor != nil {
+			if err := m.monitor.Start(); err == nil {
+				m.monitoring = true
+			} else {
+				m.monitoring = false
+			}
+		}
+	} else if m.monitoring {
+		if m.monitor != nil {
+			m.monitor.Stop()
+		}
+		m.monitoring = false
+	}
+	m.status = m.recordingStatus()
 }
 
 func (m *Model) stopRecording() (tea.Model, tea.Cmd) {
@@ -518,6 +577,10 @@ func (m *Model) stopRecording() (tea.Model, tea.Cmd) {
 	target := m.recordTarget
 	file := m.recordFile
 	name := m.recordingName
+	if m.monitoring && m.monitor != nil {
+		m.monitor.Stop()
+	}
+	m.monitoring = false
 	err := m.recorder.Stop()
 
 	m.recording = false

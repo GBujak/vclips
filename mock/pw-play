@@ -1,0 +1,25 @@
+#!/bin/sh
+# Mock pw-play: logs invocation, drains stdin (monitoring PCM), and waits until
+# interrupted with SIGINT/SIGTERM.
+set -u
+
+trap 'exit 0' INT TERM
+
+if [ -n "${VCLIPS_MOCK_LOG:-}" ]; then
+  {
+    printf 'pw-play'
+    for arg in "$@"; do printf ' %s' "$arg"; done
+    printf '\n'
+  } >> "$VCLIPS_MOCK_LOG"
+fi
+
+if [ -n "${VCLIPS_MOCK_PWPLAY_FAIL:-}" ]; then
+  echo "mock pw-play: forced failure" >&2
+  exit 1
+fi
+
+cat > /dev/null
+
+while true; do
+  sleep 0.05
+done

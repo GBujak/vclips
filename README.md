@@ -26,6 +26,7 @@ go build -o vclips .
 External tools can be overridden with environment variables:
 
 - `VCLIPS_PWRECORD` (default `pw-record`)
+- `VCLIPS_PWPLAY` (default `pw-play`) — used for live mic monitoring
 - `VCLIPS_MPV` (default `mpv`)
 - `VCLIPS_FFMPEG` (default `ffmpeg`)
 
@@ -57,6 +58,16 @@ path.
 - The temporary `/tmp/vclips-<uuid-v4>` directory is always deleted when the
   application exits.
 
+## Live microphone monitoring
+
+While recording, vclips streams the default source through `pw-record` piped
+directly into `pw-play`, so you can hear your microphone live. Press `m` while
+recording, or before recording, to toggle monitoring on or off (useful with
+speakers to avoid a feedback loop; headphones are recommended). The choice is
+remembered for subsequent recordings in the session. Monitoring is on by
+default and stops automatically when recording stops. If monitoring fails to start,
+recording still proceeds and the status shows the monitor as off.
+
 ## Keyboard shortcuts
 
 The same list is shown in the app by pressing `?`.
@@ -69,6 +80,7 @@ The same list is shown in the app by pressing `?`.
 | `K` | Move selected clip up |
 | `r` | Record a new clip with `pw-record` |
 | `s` / `enter` | Stop recording (while recording) |
+| `m` | Toggle live microphone monitoring (remembered across recordings) |
 | `R` | Re-record selected clip in place |
 | `p` / `enter` | Play selected clip with `mpv` in the current terminal |
 | `P` | Join all clips into a temporary MP3 and preview-play with `mpv` |

@@ -45,6 +45,9 @@ func (m *Model) View() string {
 	if m.recording {
 		b.WriteString("\n")
 		label := fmt.Sprintf("RECORDING %q - press s or enter to stop", m.recordingName)
+		if m.monitoring {
+			label += " [monitor on]"
+		}
 		b.WriteString(recordingStyle.Render(label))
 		b.WriteString("\n")
 	}
@@ -97,7 +100,7 @@ func (m *Model) View() string {
 	case m.promptMode != promptNone:
 		// Prompt-specific hints are shown above.
 	case m.recording:
-		b.WriteString("s stop  q save/quit")
+		b.WriteString("s stop  m monitor  q save/quit")
 	default:
 		b.WriteString("? help  q save/quit")
 	}
@@ -117,6 +120,7 @@ func (m *Model) helpView() string {
 		helpHeader.Render("Clips"),
 		"  r             Record new clip (pw-record)",
 		"  s / enter     Stop recording (while recording)",
+		"  m             Toggle live microphone monitoring (remembered across recordings)",
 		"  R             Re-record selected clip (replaces it)",
 		"  p / enter     Play selected clip with mpv in the terminal",
 		"  P             Preview-play the whole mix joined in the temp dir",

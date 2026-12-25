@@ -21,6 +21,7 @@ fi
 out=""
 for arg in "$@"; do
   case "$arg" in
+    -) out="-" ;;
     -*) ;;
     *) out="$arg" ;;
   esac
@@ -29,6 +30,17 @@ done
 if [ -z "$out" ]; then
   echo "usage: pw-record [options] FILE" >&2
   exit 2
+fi
+
+if [ "$out" = "-" ]; then
+  # Streaming mode used by live monitoring: emit dummy PCM and wait.
+  printf 'mock-monitor-pcm-data'
+  if [ -n "${VCLIPS_MOCK_PWRECORD_IMMEDIATE:-}" ]; then
+    exit 0
+  fi
+  while true; do
+    sleep 0.05
+  done
 fi
 
 mkdir -p "$(dirname "$out")"

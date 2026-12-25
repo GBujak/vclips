@@ -15,6 +15,7 @@ type Config struct {
 	DataDir   string
 	OutputDir string
 	PwRecord  string
+	PwPlay    string
 	Mpv       string
 	Ffmpeg    string
 }
@@ -30,6 +31,7 @@ func envOr(key, fallback string) string {
 func ConfigFromEnv() Config {
 	return Config{
 		PwRecord: envOr("VCLIPS_PWRECORD", "pw-record"),
+		PwPlay:   envOr("VCLIPS_PWPLAY", "pw-play"),
 		Mpv:      envOr("VCLIPS_MPV", "mpv"),
 		Ffmpeg:   envOr("VCLIPS_FFMPEG", "ffmpeg"),
 	}

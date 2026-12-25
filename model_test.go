@@ -30,6 +30,7 @@ func newTestModel(t *testing.T, mutate func(*Config)) *Model {
 		DataDir:   t.TempDir(),
 		OutputDir: t.TempDir(),
 		PwRecord:  mockPath(t, "pw-record"),
+		PwPlay:    mockPath(t, "pw-play"),
 		Mpv:       mockPath(t, "mpv"),
 		Ffmpeg:    mockPath(t, "ffmpeg"),
 	}
@@ -41,6 +42,9 @@ func newTestModel(t *testing.T, mutate func(*Config)) *Model {
 		t.Fatalf("NewModel: %v", err)
 	}
 	t.Cleanup(func() {
+		if m.monitoring && m.monitor != nil {
+			m.monitor.Stop()
+		}
 		if m.recording {
 			_ = m.recorder.Stop()
 		}
@@ -872,6 +876,7 @@ func TestStatePersistence(t *testing.T) {
 		DataDir:   dir,
 		OutputDir: t.TempDir(),
 		PwRecord:  mockPath(t, "pw-record"),
+		PwPlay:    mockPath(t, "pw-play"),
 		Mpv:       mockPath(t, "mpv"),
 		Ffmpeg:    mockPath(t, "ffmpeg"),
 	}
@@ -1075,6 +1080,7 @@ func TestNewModelCreatesRandomTempDataDir(t *testing.T) {
 		return Config{
 			OutputDir: t.TempDir(),
 			PwRecord:  mockPath(t, "pw-record"),
+			PwPlay:    mockPath(t, "pw-play"),
 			Mpv:       mockPath(t, "mpv"),
 			Ffmpeg:    mockPath(t, "ffmpeg"),
 		}
